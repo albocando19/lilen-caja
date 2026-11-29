@@ -213,7 +213,6 @@ td.num,th.num{text-align:right}
 .filtros select,.filtros input[type=text]{font-size:14px;padding:6px 9px}
 .pctbar{display:inline-block;width:46px;height:6px;border-radius:3px;background:var(--line);vertical-align:middle;margin-left:6px;overflow:hidden}
 .pctbar i{display:block;height:100%;background:var(--acc)}
-.fact-man{color:var(--oro);font-size:12px;font-weight:600}
 .fact-ok{color:var(--ok);font-size:12px;font-weight:600}
 .fact-err{color:var(--bad);font-size:12px}
 .mixto{margin:4px 0 12px;padding:10px 12px;border-radius:12px;background:var(--rosa);border:1px solid var(--rosa-borde)}
@@ -497,7 +496,7 @@ const CONFIG = {
           <thead><tr><th>Día</th><th class="num">Efectivo</th><th class="num">Transferencia</th><th class="num">Total</th><th class="num">Transf. facturada</th><th class="num">%</th></tr></thead>
           <tbody id="rTabla"></tbody>
         </table>
-        <p class="muted" style="font-size:13px">"Transf. facturada" suma las transferencias con Factura C de la caja y las que marcaste como <b>facturada a mano</b> en Ventas.</p>
+        <p class="muted" style="font-size:13px">"Transf. facturada" son las transferencias que facturaste con el botón Facturar de la caja.</p>
       </div>
     </div>
   </section>
@@ -1271,14 +1270,14 @@ function renderDia(){
   // Filtros de la lista (no cambian los totales de arriba)
   const fm = $('#fMedio').value, fmin = numPesos($('#fMin').value), fsf = $('#fSinFact').checked;
   const filtrando = !!(fm || fmin || fsf);
-  const lista = ventasDia.filter(v => (!fm || v.medio_pago === fm) && (!fmin || Number(v.total) >= fmin) && (!fsf || (!v.factura_cae && !v.factura_manual && !v.anulada)));
+  const lista = ventasDia.filter(v => (!fm || v.medio_pago === fm) && (!fmin || Number(v.total) >= fmin) && (!fsf || (!v.factura_cae && !v.anulada)));
   const okL = lista.filter(v => !v.anulada);
   $('#fRes').textContent = filtrando ? `${okL.length} venta${okL.length === 1 ? '' : 's'} · ${fmt(okL.reduce((s,v) => s + Number(v.total), 0))}` : '';
   $('#tVentas').innerHTML = lista.slice().sort((a,b) => b.id - a.id).map(v => `<tr class="${v.anulada ? 'anulada' : ''}">
-    <td>${pad(v.id)}${v.cliente_id ? `<br><span class="muted" style="font-size:11px">${codRecibo(v)}</span>` : ''}${v.factura_manual && !v.factura_cae ? `<br><span class="fact-man">Facturada a mano ✓</span>` : ''}${v.factura_cae ? `<br><span class="fact-ok">Fact. C ${nroFactura(v)}</span>${v.factura_receptor ? `<br><span class="muted" style="font-size:11px">${esc(v.factura_receptor.nombre)}</span>` : ''}` : ''}</td><td>${hora(v.fecha)}</td>
+    <td>${pad(v.id)}${v.cliente_id ? `<br><span class="muted" style="font-size:11px">${codRecibo(v)}</span>` : ''}${v.factura_cae ? `<br><span class="fact-ok">Fact. C ${nroFactura(v)}</span>${v.factura_receptor ? `<br><span class="muted" style="font-size:11px">${esc(v.factura_receptor.nombre)}</span>` : ''}` : ''}</td><td>${hora(v.fecha)}</td>
     <td>${(v.items || []).map(l => `${esc(l.nombre)}${l.cant > 1 ? ' x' + l.cant : ''}`).join(', ')}</td>
     <td>${esc(v.medio_pago || '')}${v.medio_pago === 'Mixto' ? `<br><span class="muted" style="font-size:12px">Ef ${fmt(v.pago_efectivo)} · Tr ${fmt(v.pago_transferencia)}</span>` : ''}</td><td class="muted">${esc((v.vendedor || '').split('@')[0])}</td><td class="num">${fmt(v.total)}${Number(v.descuento_pct) > 0 ? `<br><span class="muted" style="font-size:12px">−${Number(v.descuento_pct)}%</span>` : ''}${Number(v.recargo_pct) > 0 ? `<br><span class="muted" style="font-size:12px">+${Number(v.recargo_pct)}% recargo</span>` : ''}</td>
-    <td class="num">${!v.factura_cae && !v.anulada && usaSupabase && ['Transferencia','Mixto'].includes(v.medio_pago) ? `<button class="btn" data-fm="${v.id}" style="padding:4px 10px" title="${v.factura_manual ? 'Desmarcar' : 'Ya la facturé a mano en ARCA'}">${v.factura_manual ? 'Desmarcar a mano' : 'Facturada a mano'}</button> ` : ''}${!v.factura_cae && !v.factura_manual && !v.anulada && usaSupabase ? `<button class="btn" data-fa="${v.id}" style="padding:4px 10px">Facturar</button> ` : ''}<button class="btn" data-re="${v.id}" style="padding:4px 10px">Reimprimir</button>
+    <td class="num">${!v.factura_cae && !v.anulada && usaSupabase ? `<button class="btn" data-fa="${v.id}" style="padding:4px 10px">Facturar</button> ` : ''}<button class="btn" data-re="${v.id}" style="padding:4px 10px">Reimprimir</button>
     ${v.anulada ? '' : `<button class="btn danger" data-an="${v.id}" style="padding:4px 10px">Anular</button>`}</td></tr>`).join('')
     || `<tr><td colspan="7" class="muted">${filtrando ? 'Ninguna venta coincide con el filtro.' : 'Sin ventas ese día.'}</td></tr>`;
 }
@@ -1427,13 +1426,7 @@ function ventaCambio(fila){
 
 $('#tVentas').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
-  const v = ventasDia.find(x => String(x.id) === (b.dataset.re || b.dataset.an || b.dataset.fa || b.dataset.fm));
-  if (b.dataset.fm){
-    b.disabled = true;
-    const {error} = await sb.from('ventas').update({factura_manual: !v.factura_manual}).eq('id', v.id);
-    if (error){ alert('No se pudo marcar: ' + error.message); b.disabled = false; return; }
-    v.factura_manual = !v.factura_manual; renderDia(); return;
-  }
+  const v = ventasDia.find(x => String(x.id) === (b.dataset.re || b.dataset.an || b.dataset.fa));
   if (b.dataset.fa){
     const eleccion = await pedirReceptor(v.total);
     if (!eleccion) return;
