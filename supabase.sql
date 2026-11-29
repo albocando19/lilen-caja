@@ -137,3 +137,9 @@ alter table public.ventas add column if not exists pago_transferencia numeric(12
 -- pin_ventas (hash bcrypt), pin_intentos (bloqueo 5 min tras 5 errores), pin_sesiones (desbloqueo por sesión, 15 min).
 -- Funciones: pin_configurado, establecer_pin, verificar_pin, ventas_desbloqueadas, bloquear_ventas.
 -- Las políticas de lectura/anulación de ventas exigen ventas_desbloqueadas(). Ver migraciones "pin_ventas" y "pin_ventas_sesiones".
+
+-- ===== Resumen del dueño (solo albocando@gmail.com, mismo PIN que Ventas) =====
+alter table public.ventas add column if not exists factura_manual boolean not null default false;
+-- es_dueno(): true solo para albocando@gmail.com
+-- resumen_por_dia(p_desde, p_hasta): efectivo / transferencia / otros / total / transf_facturada por día
+--   (transf_facturada = parte transferencia de ventas con Factura C de la caja o marcadas "facturada a mano")

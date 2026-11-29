@@ -211,6 +211,9 @@ td.num,th.num{text-align:right}
 .filtros label{display:flex;flex-direction:column;gap:3px}
 .filtros label.row{flex-direction:row;align-items:center}
 .filtros select,.filtros input[type=text]{font-size:14px;padding:6px 9px}
+.pctbar{display:inline-block;width:46px;height:6px;border-radius:3px;background:var(--line);vertical-align:middle;margin-left:6px;overflow:hidden}
+.pctbar i{display:block;height:100%;background:var(--acc)}
+.fact-man{color:var(--oro);font-size:12px;font-weight:600}
 .fact-ok{color:var(--ok);font-size:12px;font-weight:600}
 .fact-err{color:var(--bad);font-size:12px}
 .mixto{margin:4px 0 12px;padding:10px 12px;border-radius:12px;background:var(--rosa);border:1px solid var(--rosa-borde)}
@@ -302,7 +305,8 @@ const CONFIG = {
   SUBTITULO: 'Lilen Márquez Indumentaria',
   PIE_RECIBO: '¡Gracias por tu compra!\nComprobante no válido como factura',
   PIE_FACTURA: '¡Gracias por tu compra!',
-  FACTURA_AL_COBRAR: false,            // true = muestra la casilla "Emitir factura" en la Caja
+  FACTURA_AL_COBRAR: false,
+  DUENO: 'albocando@gmail.com',        // única cuenta que ve la pestaña Resumen            // true = muestra la casilla "Emitir factura" en la Caja
   // Datos que van impresos en la Factura C
   FISCAL: {
     RAZON_SOCIAL: 'VEGA ORIANA GRACIELA',
@@ -335,6 +339,7 @@ const CONFIG = {
   <nav>
     <button data-t="caja" class="on">Caja</button>
     <button data-t="ventas" class="soloAdmin" hidden>Ventas</button>
+    <button data-t="resumen" class="soloDueno" hidden>Resumen</button>
     <button data-t="articulos">Artículos</button>
     <button data-t="etiquetas">Etiquetas</button>
   </nav>
@@ -473,6 +478,30 @@ const CONFIG = {
   </section>
 
   <!-- ARTÍCULOS -->
+  <!-- RESUMEN (solo el dueño, con PIN) -->
+  <section id="resumen" class="tab">
+    <div id="resumenContenido">
+      <div class="card row">
+        <label>Mes <input type="month" id="rMes"></label>
+        <button class="btn" id="rHoy" type="button">Este mes</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="l">Efectivo del mes</div><div class="v" id="rEf">$ 0</div></div>
+        <div class="stat"><div class="l">Transferencias del mes</div><div class="v" id="rTr">$ 0</div></div>
+        <div class="stat"><div class="l">Total del mes</div><div class="v" id="rTot">$ 0</div><div class="l" id="rTotN"></div></div>
+        <div class="stat"><div class="l">Transferencias facturadas</div><div class="v" id="rPct">0%</div><div class="l" id="rPctN"></div></div>
+      </div>
+      <div class="card">
+        <h2>Por día</h2>
+        <table>
+          <thead><tr><th>Día</th><th class="num">Efectivo</th><th class="num">Transferencia</th><th class="num">Total</th><th class="num">Transf. facturada</th><th class="num">%</th></tr></thead>
+          <tbody id="rTabla"></tbody>
+        </table>
+        <p class="muted" style="font-size:13px">"Transf. facturada" suma las transferencias con Factura C de la caja y las que marcaste como <b>facturada a mano</b> en Ventas.</p>
+      </div>
+    </div>
+  </section>
+
   <section id="articulos" class="tab">
     <div class="card">
       <h2 id="formTit">Nuevo artículo</h2>
@@ -662,15 +691,20 @@ async function chequearPin(){
   try{ const {data} = await sb.rpc('ventas_desbloqueadas'); ventasOK = data === true; }catch{ ventasOK = false; }
   return ventasOK;
 }
-async function mostrarVentas(){
+let tabProtegida = 'ventas';
+async function mostrarProtegida(tab){
+  tabProtegida = tab;
+  const seccion = $('#' + tab), cont = $('#' + tab + 'Contenido');
+  seccion.prepend($('#candado'));             // el mismo candado sirve para Ventas y Resumen
   const ok = await chequearPin();
-  $('#ventasContenido').hidden = !ok; $('#candado').hidden = ok;
+  ['#ventasContenido', '#resumenContenido'].forEach(id => { if ($(id)) $(id).hidden = !ok; });
+  $('#candado').hidden = ok;
   $('.hoyCard') && $('.hoyCard').classList.toggle('bloq', !ok);
-  if (ok){ cargarVentas(); return; }
+  if (ok){ tab === 'resumen' ? cargarResumenDueno() : cargarVentas(); return; }
   let hay = true; try{ const {data} = await sb.rpc('pin_configurado'); hay = data === true; }catch{}
   pinNuevo = !hay;
-  $('#candTit').textContent = hay ? 'Ventas bloqueadas' : 'Creá el PIN de Ventas';
-  $('#candTxt').textContent = hay ? 'Ingresá el PIN para ver las ventas.' : 'Elegí un PIN de 4 a 8 números. Lo van a usar vos y Ori para entrar a esta pestaña.';
+  $('#candTit').textContent = hay ? (tab === 'resumen' ? 'Resumen bloqueado' : 'Ventas bloqueadas') : 'Creá el PIN de Ventas';
+  $('#candTxt').textContent = hay ? (tab === 'resumen' ? 'Ingresá el mismo PIN de Ventas.' : 'Ingresá el PIN para ver las ventas.') : 'Elegí un PIN de 4 a 8 números. Lo van a usar vos y Ori para entrar a esta pestaña.';
   $('#pin2').hidden = hay; $('#candBtn').textContent = hay ? 'Desbloquear' : 'Crear PIN';
   $('#pin1').value = ''; $('#pin2').value = ''; $('#candMsg').textContent = '';
   setTimeout(() => $('#pin1').focus(), 50);
@@ -686,12 +720,12 @@ $('#candForm').onsubmit = async e => {
     }
     const {data, error} = await sb.rpc('verificar_pin', {p_pin: p1}); if (error) throw error;
     if (data !== true){ $('#pin1').value = ''; return msg.textContent = 'PIN incorrecto.'; }
-    await mostrarVentas(); actualizarHoy();
+    await mostrarProtegida(tabProtegida); actualizarHoy();
   }catch(err){ msg.textContent = err.message || String(err); }
 };
 $('#bloquearBtn').onclick = async () => {
   try{ await sb.rpc('bloquear_ventas'); }catch{}
-  ventasOK = false; await mostrarVentas(); actualizarHoy();
+  ventasOK = false; await mostrarProtegida(tabProtegida); actualizarHoy();
 };
 $('#cambiarPinBtn').onclick = async () => {
   const actual = prompt('PIN actual:'); if (actual === null) return;
@@ -701,12 +735,38 @@ $('#cambiarPinBtn').onclick = async () => {
   alert(error ? 'No se pudo cambiar: ' + error.message : 'PIN cambiado.');
 };
 // Si el desbloqueo vence mientras la pestaña está abierta, se vuelve a bloquear
-setInterval(async () => { if (usaSupabase && ventasOK && !(await chequearPin())){ if ($('#ventas').classList.contains('on')) mostrarVentas(); actualizarHoy(); } }, 60000);
+setInterval(async () => { if (usaSupabase && ventasOK && !(await chequearPin())){ ['ventas', 'resumen'].forEach(t => { if ($('#' + t).classList.contains('on')) mostrarProtegida(t); }); actualizarHoy(); } }, 60000);
+
+/* ============ RESUMEN (dueño) ============ */
+(function(){ const h = new Date(); $('#rMes').value = `${h.getFullYear()}-${pad(h.getMonth()+1,2)}`; })();
+$('#rMes').addEventListener('change', () => cargarResumenDueno());
+$('#rHoy').onclick = () => { const h = new Date(); $('#rMes').value = `${h.getFullYear()}-${pad(h.getMonth()+1,2)}`; cargarResumenDueno(); };
+async function cargarResumenDueno(){
+  if (!usaSupabase || !esDueno) return;
+  const [y, m] = $('#rMes').value.split('-').map(Number), ini = new Date(y, m - 1, 1), fin = new Date(y, m, 1);
+  let dias = [];
+  try{
+    const {data, error} = await sb.rpc('resumen_por_dia', {p_desde: ini.toISOString(), p_hasta: fin.toISOString()});
+    if (error) throw error; dias = data || [];
+  }catch(err){ $('#rTabla').innerHTML = `<tr><td colspan="6" class="muted">${esc(err.message || String(err))}</td></tr>`; return; }
+  const n = k => dias.reduce((s,d) => s + Number(d[k] || 0), 0);
+  const ef = n('efectivo'), tr = n('transferencia'), tot = n('total'), trf = n('transf_facturada'), vts = n('ventas');
+  const pct = tr ? Math.round(trf / tr * 100) : 0;
+  $('#rEf').textContent = fmt(ef); $('#rTr').textContent = fmt(tr); $('#rTot').textContent = fmt(tot);
+  $('#rTotN').textContent = `${vts} ventas` + (n('otros') ? ` · ${fmt(n('otros'))} otros medios` : '');
+  $('#rPct').textContent = pct + '%'; $('#rPctN').textContent = `${fmt(trf)} de ${fmt(tr)}`;
+  const fila = d => { const t = Number(d.transferencia), f = Number(d.transf_facturada), p = t ? Math.round(f / t * 100) : 0;
+    const fecha = new Date(d.dia + 'T12:00:00').toLocaleDateString('es-AR', {weekday:'short', day:'numeric', month:'short'});
+    return `<tr><td>${fecha}</td><td class="num">${fmt(d.efectivo)}</td><td class="num">${fmt(t)}</td><td class="num"><b>${fmt(d.total)}</b></td>
+      <td class="num">${fmt(f)}</td><td class="num">${t ? p + '%' : '—'}${t ? `<span class="pctbar"><i style="width:${Math.min(100,p)}%"></i></span>` : ''}</td></tr>`; };
+  $('#rTabla').innerHTML = dias.slice().reverse().map(fila).join('') || '<tr><td colspan="6" class="muted">Sin ventas en ese mes.</td></tr>';
+}
 
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === b.dataset.t));
-  if (b.dataset.t === 'ventas') mostrarVentas();
+  if (b.dataset.t === 'ventas') mostrarProtegida('ventas');
+  if (b.dataset.t === 'resumen') mostrarProtegida('resumen');
   if (b.dataset.t === 'etiquetas') renderEtq();
   if (b.dataset.t === 'caja') $('#scan').focus();
 });
@@ -1211,14 +1271,14 @@ function renderDia(){
   // Filtros de la lista (no cambian los totales de arriba)
   const fm = $('#fMedio').value, fmin = numPesos($('#fMin').value), fsf = $('#fSinFact').checked;
   const filtrando = !!(fm || fmin || fsf);
-  const lista = ventasDia.filter(v => (!fm || v.medio_pago === fm) && (!fmin || Number(v.total) >= fmin) && (!fsf || (!v.factura_cae && !v.anulada)));
+  const lista = ventasDia.filter(v => (!fm || v.medio_pago === fm) && (!fmin || Number(v.total) >= fmin) && (!fsf || (!v.factura_cae && !v.factura_manual && !v.anulada)));
   const okL = lista.filter(v => !v.anulada);
   $('#fRes').textContent = filtrando ? `${okL.length} venta${okL.length === 1 ? '' : 's'} · ${fmt(okL.reduce((s,v) => s + Number(v.total), 0))}` : '';
   $('#tVentas').innerHTML = lista.slice().sort((a,b) => b.id - a.id).map(v => `<tr class="${v.anulada ? 'anulada' : ''}">
-    <td>${pad(v.id)}${v.cliente_id ? `<br><span class="muted" style="font-size:11px">${codRecibo(v)}</span>` : ''}${v.factura_cae ? `<br><span class="fact-ok">Fact. C ${nroFactura(v)}</span>${v.factura_receptor ? `<br><span class="muted" style="font-size:11px">${esc(v.factura_receptor.nombre)}</span>` : ''}` : ''}</td><td>${hora(v.fecha)}</td>
+    <td>${pad(v.id)}${v.cliente_id ? `<br><span class="muted" style="font-size:11px">${codRecibo(v)}</span>` : ''}${v.factura_manual && !v.factura_cae ? `<br><span class="fact-man">Facturada a mano ✓</span>` : ''}${v.factura_cae ? `<br><span class="fact-ok">Fact. C ${nroFactura(v)}</span>${v.factura_receptor ? `<br><span class="muted" style="font-size:11px">${esc(v.factura_receptor.nombre)}</span>` : ''}` : ''}</td><td>${hora(v.fecha)}</td>
     <td>${(v.items || []).map(l => `${esc(l.nombre)}${l.cant > 1 ? ' x' + l.cant : ''}`).join(', ')}</td>
     <td>${esc(v.medio_pago || '')}${v.medio_pago === 'Mixto' ? `<br><span class="muted" style="font-size:12px">Ef ${fmt(v.pago_efectivo)} · Tr ${fmt(v.pago_transferencia)}</span>` : ''}</td><td class="muted">${esc((v.vendedor || '').split('@')[0])}</td><td class="num">${fmt(v.total)}${Number(v.descuento_pct) > 0 ? `<br><span class="muted" style="font-size:12px">−${Number(v.descuento_pct)}%</span>` : ''}${Number(v.recargo_pct) > 0 ? `<br><span class="muted" style="font-size:12px">+${Number(v.recargo_pct)}% recargo</span>` : ''}</td>
-    <td class="num">${!v.factura_cae && !v.anulada && usaSupabase ? `<button class="btn" data-fa="${v.id}" style="padding:4px 10px">Facturar</button> ` : ''}<button class="btn" data-re="${v.id}" style="padding:4px 10px">Reimprimir</button>
+    <td class="num">${!v.factura_cae && !v.anulada && usaSupabase && ['Transferencia','Mixto'].includes(v.medio_pago) ? `<button class="btn" data-fm="${v.id}" style="padding:4px 10px" title="${v.factura_manual ? 'Desmarcar' : 'Ya la facturé a mano en ARCA'}">${v.factura_manual ? 'Desmarcar a mano' : 'Facturada a mano'}</button> ` : ''}${!v.factura_cae && !v.factura_manual && !v.anulada && usaSupabase ? `<button class="btn" data-fa="${v.id}" style="padding:4px 10px">Facturar</button> ` : ''}<button class="btn" data-re="${v.id}" style="padding:4px 10px">Reimprimir</button>
     ${v.anulada ? '' : `<button class="btn danger" data-an="${v.id}" style="padding:4px 10px">Anular</button>`}</td></tr>`).join('')
     || `<tr><td colspan="7" class="muted">${filtrando ? 'Ninguna venta coincide con el filtro.' : 'Sin ventas ese día.'}</td></tr>`;
 }
@@ -1367,7 +1427,13 @@ function ventaCambio(fila){
 
 $('#tVentas').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
-  const v = ventasDia.find(x => String(x.id) === (b.dataset.re || b.dataset.an || b.dataset.fa));
+  const v = ventasDia.find(x => String(x.id) === (b.dataset.re || b.dataset.an || b.dataset.fa || b.dataset.fm));
+  if (b.dataset.fm){
+    b.disabled = true;
+    const {error} = await sb.from('ventas').update({factura_manual: !v.factura_manual}).eq('id', v.id);
+    if (error){ alert('No se pudo marcar: ' + error.message); b.disabled = false; return; }
+    v.factura_manual = !v.factura_manual; renderDia(); return;
+  }
   if (b.dataset.fa){
     const eleccion = await pedirReceptor(v.total);
     if (!eleccion) return;
@@ -1406,7 +1472,7 @@ $('#csvBtn').onclick = async () => {
 };
 
 /* ============ INICIO / LOGIN ============ */
-let esAdmin = false;
+let esAdmin = false, esDueno = false;
 async function cargarRol(){
   if (!usaSupabase){ esAdmin = true; }
   else {
@@ -1415,10 +1481,13 @@ async function cargarRol(){
     else { try{ esAdmin = localStorage.getItem('lilen_es_admin') === '1'; }catch{ esAdmin = false; } }
   }
   document.querySelectorAll('.soloAdmin').forEach(el => el.hidden = !esAdmin);
+  document.querySelectorAll('.soloDueno').forEach(el => el.hidden = true);
   $('#notaPrecio').hidden = esAdmin;
   try{
     const {data:{user}} = usaSupabase ? await sb.auth.getUser() : {data:{user:null}};
     if (user) $('#usuario').textContent = user.email + (esAdmin ? ' · admin' : '');
+    esDueno = !!user && esAdmin && String(user.email).toLowerCase() === CONFIG.DUENO;
+    document.querySelectorAll('.soloDueno').forEach(el => el.hidden = !esDueno);
   }catch{}
 }
 function limpiarScan(){
