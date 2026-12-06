@@ -203,6 +203,10 @@ td.num,th.num{text-align:right}
 .desc button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
 .desc.rec button.on{background:var(--oro);border-color:var(--oro);color:#1d1608}
 .subt.recargo{color:var(--oro)}
+.cuotas{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:6px 0 2px;padding:8px 12px;border-radius:10px;border:1px solid var(--oro);color:var(--oro);font-size:15px}
+.cuotas b{font-size:22px}
+.compacto .cuotas{padding:3px 8px;margin:2px 0;font-size:13px}
+.compacto .cuotas b{font-size:17px}
 .candado{max-width:380px;margin:40px auto;text-align:center;padding:28px 22px}
 .candado .cand-ico{font-size:40px;line-height:1;margin-bottom:8px}
 .candado form{display:flex;flex-direction:column;gap:10px;margin-top:14px}
@@ -318,10 +322,12 @@ const CONFIG = {
   ANCHO_TICKET_MM: 58,          // 80 o 58 según la impresora térmica
   SUPABASE_URL: 'https://jqqtjygmdoadofarnbco.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_5fSvvUgb3kU5zIxmQFWJHg_CKP508Do',
-  MEDIOS_PAGO: ['Efectivo','Transferencia','Mixto','Débito','Crédito','QR / Mercado Pago'],
-  RECARGO_TRANSFERENCIA: 10,           // % de recargo que se pone solo al elegir Transferencia o Mixto (0 = no)
+  MEDIOS_PAGO: ['Efectivo','Transferencia','Mixto','Débito','Crédito 1 cuota','Crédito 3 cuotas','QR / Mercado Pago'],
+  RECARGO_TRANSFERENCIA: 10,
+  RECARGO_POR_MEDIO: {'Crédito 1 cuota': 10, 'Crédito 3 cuotas': 25},   // % que se pone solo al elegir ese medio
+  CUOTAS: {'Crédito 3 cuotas': 3},     // muestra cuánto sale cada cuota           // % de recargo que se pone solo al elegir Transferencia o Mixto (0 = no)
   DESCUENTOS_RAPIDOS: [0, 5, 10, 15, 20],   // botones de descuento (opcional, arranca en "Sin desc.")
-  RECARGOS_RAPIDOS: [0, 5, 10, 15, 20],     // botones de recargo, ej. 10% por transferencia (opcional, arranca en "Sin recargo")
+  RECARGOS_RAPIDOS: [0, 5, 10, 15, 20, 25],     // botones de recargo, ej. 10% por transferencia (opcional, arranca en "Sin recargo")
 };
 </script>
 
@@ -390,6 +396,7 @@ const CONFIG = {
           <div class="prendas" id="prendasBox"><span class="pn" id="prendasN">0</span><span id="prendasTxt">prendas</span></div>
           <div class="totalFila"><div class="muted" style="margin-top:6px">Total</div>
           <div class="total" id="total">$ 0</div></div>
+          <div class="cuotas" id="cuotasBox" hidden><span id="cuotasN">3 cuotas de</span><b id="cuotasMonto">$ 0</b></div>
           <div class="mixto" id="mixtoBox" hidden>
             <label for="mixEf" class="muted" style="font-size:13px">¿Cuánto paga en efectivo?</label>
             <input id="mixEf" type="text" inputmode="numeric" placeholder="$ en efectivo" autocomplete="off">
@@ -458,7 +465,7 @@ const CONFIG = {
       <h2>Ventas del día</h2>
       <div class="row filtros" style="margin-bottom:10px">
         <label class="muted" style="font-size:13px">Medio
-          <select id="fMedio"><option value="">Todos</option><option>Efectivo</option><option>Transferencia</option><option>Mixto</option></select></label>
+          <select id="fMedio"><option value="">Todos</option><option>Efectivo</option><option>Transferencia</option><option>Mixto</option><option>Débito</option><option>Crédito 1 cuota</option><option>Crédito 3 cuotas</option></select></label>
         <label class="muted" style="font-size:13px">Monto desde
           <input id="fMin" type="text" inputmode="numeric" placeholder="$ 0" style="width:110px"></label>
         <label class="row" style="gap:6px;font-size:14px"><input type="checkbox" id="fSinFact" style="width:16px;height:16px"> Solo sin facturar</label>
@@ -866,7 +873,14 @@ function renderCart(){
   $('#prendasN').textContent = n; $('#prendasTxt').textContent = n === 1 ? 'prenda en la venta' : 'prendas en la venta';
   pb.classList.toggle('vacio', !n);
   $('#cobrar').disabled = !cart.length;
-  renderVuelto(); renderMixto();
+  renderVuelto(); renderMixto(); renderCuotas();
+}
+function renderCuotas(){
+  const n = (CONFIG.CUOTAS || {})[$('#medio').value] || 0;
+  $('#cuotasBox').hidden = !n || !cart.length;
+  if (!n) return;
+  $('#cuotasN').textContent = `${n} cuotas de`;
+  $('#cuotasMonto').textContent = fmt(Math.round(totalCart() / n));
 }
 
 $('#cart').addEventListener('click', e => {
@@ -884,7 +898,11 @@ $('#quick').addEventListener('click', e => { const b = e.target.closest('button'
 
 $('#medio').innerHTML = CONFIG.MEDIOS_PAGO.map(m => `<option>${esc(m)}</option>`).join('');
 // Al elegir Transferencia o Mixto se pone solo el recargo (se puede cambiar a mano)
-function recargoPorMedio(){ return ['Transferencia', 'Mixto'].includes($('#medio').value) ? (CONFIG.RECARGO_TRANSFERENCIA || 0) : 0; }
+function recargoPorMedio(){
+  const m = $('#medio').value;
+  if (['Transferencia', 'Mixto'].includes(m)) return CONFIG.RECARGO_TRANSFERENCIA || 0;
+  return (CONFIG.RECARGO_POR_MEDIO || {})[m] || 0;
+}
 $('#medio').addEventListener('change', () => { if (!esMixto()) $('#mixEf').value = ''; setRec(recargoPorMedio()); if (esMixto()) $('#mixEf').focus(); });
 renderDesc();
 
