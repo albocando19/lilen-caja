@@ -143,3 +143,9 @@ alter table public.ventas add column if not exists factura_manual boolean not nu
 -- es_dueno(): true solo para albocando@gmail.com
 -- resumen_por_dia(p_desde, p_hasta): efectivo / transferencia / otros / total / transf_facturada por día
 --   (transf_facturada = parte transferencia de ventas con Factura C de la caja o marcadas "facturada a mano")
+
+-- ===== Alias de transferencias (Alberto / Sergio / Oriana / Graciela) =====
+-- ventas.alias: a quién entró la transferencia (solo Transferencia / Mixto)
+-- alias_dia (dia, alias): el alias elegido para cada día, compartido entre las cajas (realtime)
+-- registrar_venta(..., p_alias): guarda el alias; si no viene, usa el del día
+-- resumen_alias(p_desde, p_hasta): transferencias por alias (solo dueño + PIN)

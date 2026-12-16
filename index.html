@@ -203,6 +203,16 @@ td.num,th.num{text-align:right}
 .desc button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
 .desc.rec button.on{background:var(--oro);border-color:var(--oro);color:#1d1608}
 .subt.recargo{color:var(--oro)}
+.aliasBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
+.aliasBar.falta{border-color:#e0556f;box-shadow:0 0 0 2px rgba(224,85,111,.25)}
+.aliasTit{font-weight:700;letter-spacing:.12em;font-size:13px}
+.aliasOps{display:flex;gap:6px;flex-wrap:wrap}
+.aliasOps button{padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:transparent;color:inherit;font:inherit;cursor:pointer}
+.aliasOps button.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+.aliasMsg{font-size:13px;color:var(--muted,#999)}
+.aliasBar.falta .aliasMsg{color:#e0556f;font-weight:600}
+.compacto .aliasBar{margin:0 0 4px;padding:3px 8px;gap:6px}
+.compacto .aliasOps button{padding:2px 10px;font-size:13px}
 .cuotas{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:6px 0 2px;padding:8px 12px;border-radius:10px;border:1px solid var(--oro);color:var(--oro);font-size:15px}
 .cuotas b{font-size:22px}
 .compacto .cuotas{padding:3px 8px;margin:2px 0;font-size:13px}
@@ -322,6 +332,7 @@ const CONFIG = {
   ANCHO_TICKET_MM: 58,          // 80 o 58 según la impresora térmica
   SUPABASE_URL: 'https://jqqtjygmdoadofarnbco.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_5fSvvUgb3kU5zIxmQFWJHg_CKP508Do',
+  ALIASES: ['Alberto', 'Sergio', 'Oriana', 'Graciela'],   // a quién entran las transferencias (se elige al empezar el día)
   MEDIOS_PAGO: ['Efectivo','Transferencia','Mixto','Débito','Crédito 1 cuota','Crédito 3 cuotas','QR 1 cuota','QR 3 cuotas'],
   RECARGO_TRANSFERENCIA: 10,
   RECARGO_POR_MEDIO: {'Crédito 1 cuota': 10, 'Crédito 3 cuotas': 25, 'QR 1 cuota': 10, 'QR 3 cuotas': 25},   // % que se pone solo al elegir ese medio
@@ -360,6 +371,11 @@ const CONFIG = {
 
   <!-- CAJA -->
   <section id="caja" class="tab on">
+    <div class="aliasBar" id="aliasBar">
+      <span class="aliasTit">ALIAS</span>
+      <div class="aliasOps" id="aliasOps"></div>
+      <span class="aliasMsg" id="aliasMsg"></span>
+    </div>
     <div class="caja">
       <div>
         <div class="card">
@@ -505,6 +521,13 @@ const CONFIG = {
         </table>
         <p class="muted" style="font-size:13px">"Transf. facturada" son las transferencias que facturaste con el botón Facturar de la caja.</p>
       </div>
+      <div class="card">
+        <h2>Transferencias por alias</h2>
+        <table>
+          <thead><tr><th>Alias</th><th class="num">Ventas</th><th class="num">Transferencias del mes</th></tr></thead>
+          <tbody id="rAlias"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 
@@ -646,6 +669,7 @@ const Remote = {
       p_subtotal: s.subtotal ?? null, p_descuento_pct: s.descuento_pct || 0,
       ...(s.recargo_pct ? {p_recargo_pct: s.recargo_pct} : {}),
       ...(s.medio_pago === 'Mixto' ? {p_pago_efectivo: s.pago_efectivo} : {}),
+      ...(s.alias ? {p_alias: s.alias} : {}),
     }).abortSignal(AbortSignal.timeout(8000));
     if (error) throw error; return data;
   },
@@ -743,10 +767,52 @@ $('#cambiarPinBtn').onclick = async () => {
 // Si el desbloqueo vence mientras la pestaña está abierta, se vuelve a bloquear
 setInterval(async () => { if (usaSupabase && ventasOK && !(await chequearPin())){ ['ventas', 'resumen'].forEach(t => { if ($('#' + t).classList.contains('on')) mostrarProtegida(t); }); actualizarHoy(); } }, 60000);
 
+/* ============ ALIAS DEL DÍA ============ */
+// Se elige al empezar el día y vale para todas las cajas. Cada transferencia guarda a qué alias entró.
+let aliasHoy = '';
+function diaHoy(){ const h = new Date(); return `${h.getFullYear()}-${pad(h.getMonth()+1,2)}-${pad(h.getDate(),2)}`; }
+function usaAlias(){ return ['Transferencia', 'Mixto'].includes($('#medio').value); }
+function renderAlias(){
+  $('#aliasOps').innerHTML = CONFIG.ALIASES.map(a => `<button type="button" data-al="${esc(a)}" class="${a === aliasHoy ? 'on' : ''}">${esc(a)}</button>`).join('');
+  $('#aliasBar').classList.toggle('falta', !aliasHoy);
+  $('#aliasMsg').textContent = aliasHoy ? 'Las transferencias de hoy entran a ' + aliasHoy : 'Elegí a qué alias entran las transferencias de hoy';
+}
+async function cargarAlias(){
+  let a = '';
+  try{ const g = JSON.parse(localStorage.getItem('lilen_alias') || 'null'); if (g && g.dia === diaHoy()) a = g.alias; }catch{}
+  if (usaSupabase){
+    try{ const {data} = await sb.from('alias_dia').select('alias').eq('dia', diaHoy()).maybeSingle(); a = data ? data.alias : ''; }catch{}
+  }
+  if (a !== aliasHoy){ aliasHoy = a; }
+  renderAlias();
+}
+$('#aliasOps').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const a = b.dataset.al, antes = aliasHoy;
+  if (antes && antes !== a && !confirm(`Cambiar el alias de hoy de ${antes} a ${a}? Las próximas transferencias van a quedar a nombre de ${a}.`)) return;
+  aliasHoy = a; renderAlias();
+  try{ localStorage.setItem('lilen_alias', JSON.stringify({dia: diaHoy(), alias: a})); }catch{}
+  if (usaSupabase){
+    const {data:{user}} = await sb.auth.getUser();
+    const {error} = await sb.from('alias_dia').upsert({dia: diaHoy(), alias: a, cambiado_por: user ? user.email : null, cambiado: new Date().toISOString()});
+    if (error){ alert('No se pudo guardar el alias: ' + error.message); aliasHoy = antes; renderAlias(); }
+  }
+  $('#scan').focus();
+});
+renderAlias(); if (!usaSupabase) cargarAlias();
+setInterval(() => { if (aliasHoy && JSON.parse(localStorage.getItem('lilen_alias') || '{}').dia !== diaHoy()) cargarAlias(); }, 60000);
+
 /* ============ RESUMEN (dueño) ============ */
 (function(){ const h = new Date(); $('#rMes').value = `${h.getFullYear()}-${pad(h.getMonth()+1,2)}`; })();
 $('#rMes').addEventListener('change', () => cargarResumenDueno());
 $('#rHoy').onclick = () => { const h = new Date(); $('#rMes').value = `${h.getFullYear()}-${pad(h.getMonth()+1,2)}`; cargarResumenDueno(); };
+async function cargarResumenAlias(ini, fin){
+  try{
+    const {data, error} = await sb.rpc('resumen_alias', {p_desde: ini.toISOString(), p_hasta: fin.toISOString()});
+    if (error) throw error;
+    $('#rAlias').innerHTML = (data || []).map(a => `<tr><td>${esc(a.alias)}</td><td class="num">${a.ventas}</td><td class="num"><b>${fmt(a.transferencia)}</b></td></tr>`).join('') || '<tr><td colspan="3" class="muted">Sin transferencias en ese mes.</td></tr>';
+  }catch(err){ $('#rAlias').innerHTML = `<tr><td colspan="3" class="muted">${esc(err.message || String(err))}</td></tr>`; }
+}
 async function cargarResumenDueno(){
   if (!usaSupabase || !esDueno) return;
   const [y, m] = $('#rMes').value.split('-').map(Number), ini = new Date(y, m - 1, 1), fin = new Date(y, m, 1);
@@ -755,6 +821,7 @@ async function cargarResumenDueno(){
     const {data, error} = await sb.rpc('resumen_por_dia', {p_desde: ini.toISOString(), p_hasta: fin.toISOString()});
     if (error) throw error; dias = data || [];
   }catch(err){ $('#rTabla').innerHTML = `<tr><td colspan="6" class="muted">${esc(err.message || String(err))}</td></tr>`; return; }
+  cargarResumenAlias(ini, fin);
   const n = k => dias.reduce((s,d) => s + Number(d[k] || 0), 0);
   const ef = n('efectivo'), tr = n('transferencia'), tot = n('total'), trf = n('transf_facturada'), vts = n('ventas');
   const pct = tr ? Math.round(trf / tr * 100) : 0;
@@ -988,12 +1055,14 @@ async function cobrar(){
     const ef = numPesos($('#mixEf').value);
     if (!ef || ef >= baseCart()){ alert('En pago mixto poné cuánto paga en efectivo (tiene que ser menos que el total).'); cobrando = false; $('#cobrar').disabled = false; $('#mixEf').focus(); return; }
   }
+  if (usaAlias() && !aliasHoy){ alert('Elegí el ALIAS arriba de todo (a quién entra la transferencia) antes de cobrar.'); cobrando = false; $('#cobrar').disabled = false; $('#aliasBar').scrollIntoView({block:'center'}); return; }
   if (paga && paga < totalCart()){ alert(`El pago (${fmt(paga)}) es menor que el total (${fmt(totalCart())}). Corregí el "Paga con" o borralo.`); cobrando = false; $('#cobrar').disabled = false; $('#pagaCon').focus(); return; }
   const nueva = {
     total: totalCart(), subtotal: subtotalCart(), descuento_pct: descPct, descuento: descuentoCart(),
     recargo_pct: recPct, recargo: recargoCart(),
     ...(esMixto() ? {pago_efectivo: efectivoMixto(), pago_transferencia: totalCart() - efectivoMixto()} : {}),
     medio_pago: $('#medio').value, items: cart.map(l => ({...l})),
+    ...(usaAlias() ? {alias: aliasHoy} : {}),
     cliente_id: nuevoId(), fecha: new Date().toISOString(),
   };
   try{
@@ -1294,7 +1363,7 @@ function renderDia(){
   $('#tVentas').innerHTML = lista.slice().sort((a,b) => b.id - a.id).map(v => `<tr class="${v.anulada ? 'anulada' : ''}">
     <td>${pad(v.id)}${v.cliente_id ? `<br><span class="muted" style="font-size:11px">${codRecibo(v)}</span>` : ''}${v.factura_cae ? `<br><span class="fact-ok">Fact. C ${nroFactura(v)}</span>${v.factura_receptor ? `<br><span class="muted" style="font-size:11px">${esc(v.factura_receptor.nombre)}</span>` : ''}` : ''}</td><td>${hora(v.fecha)}</td>
     <td>${(v.items || []).map(l => `${esc(l.nombre)}${l.cant > 1 ? ' x' + l.cant : ''}`).join(', ')}</td>
-    <td>${esc(v.medio_pago || '')}${v.medio_pago === 'Mixto' ? `<br><span class="muted" style="font-size:12px">Ef ${fmt(v.pago_efectivo)} · Tr ${fmt(v.pago_transferencia)}</span>` : ''}</td><td class="muted">${esc((v.vendedor || '').split('@')[0])}</td><td class="num">${fmt(v.total)}${Number(v.descuento_pct) > 0 ? `<br><span class="muted" style="font-size:12px">−${Number(v.descuento_pct)}%</span>` : ''}${Number(v.recargo_pct) > 0 ? `<br><span class="muted" style="font-size:12px">+${Number(v.recargo_pct)}% recargo</span>` : ''}</td>
+    <td>${esc(v.medio_pago || '')}${v.alias ? `<br><span class="muted" style="font-size:12px">→ ${esc(v.alias)}</span>` : ''}${v.medio_pago === 'Mixto' ? `<br><span class="muted" style="font-size:12px">Ef ${fmt(v.pago_efectivo)} · Tr ${fmt(v.pago_transferencia)}</span>` : ''}</td><td class="muted">${esc((v.vendedor || '').split('@')[0])}</td><td class="num">${fmt(v.total)}${Number(v.descuento_pct) > 0 ? `<br><span class="muted" style="font-size:12px">−${Number(v.descuento_pct)}%</span>` : ''}${Number(v.recargo_pct) > 0 ? `<br><span class="muted" style="font-size:12px">+${Number(v.recargo_pct)}% recargo</span>` : ''}</td>
     <td class="num">${!v.factura_cae && !v.anulada && usaSupabase ? `<button class="btn" data-fa="${v.id}" style="padding:4px 10px">Facturar</button> ` : ''}<button class="btn" data-re="${v.id}" style="padding:4px 10px">Reimprimir</button>
     ${v.anulada ? '' : `<button class="btn danger" data-an="${v.id}" style="padding:4px 10px">Anular</button>`}</td></tr>`).join('')
     || `<tr><td colspan="7" class="muted">${filtrando ? 'Ninguna venta coincide con el filtro.' : 'Sin ventas ese día.'}</td></tr>`;
@@ -1509,7 +1578,7 @@ async function arrancar(){
   if (esAdmin) await chequearPin();
   setTimeout(limpiarScan, 300); setTimeout(() => { if (/@/.test($('#scan').value)) $('#scan').value = ''; }, 1500);
   await cargarItems(); limpiarForm(); renderCart(); actualizarHoy(); $('#scan').focus();
-  escucharCambios(); iniciarSincronizacion();
+  escucharCambios(); iniciarSincronizacion(); cargarAlias();
 }
 
 /* ============ SIN INTERNET ============
@@ -1603,13 +1672,14 @@ let hoyPend = null;
 function refrescarHoy(){ clearTimeout(hoyPend); hoyPend = setTimeout(actualizarHoy, 1500); }
 // Al volver a la pestaña o si se cortó el tiempo real, ponerse al día
 function refrescar(completo){
-  refrescarArticulos(); actualizarHoy();
+  refrescarArticulos(); actualizarHoy(); cargarAlias();
   if (ventasOK && $('#ventas').classList.contains('on')){ if (completo || !enVivo) cargarVentas(); else cargarResumenMes(); }
 }
 function escucharCambios(){
   if (!usaSupabase) return;
   sb.channel('caja')
     .on('postgres_changes', {event: '*', schema: 'public', table: 'articulos'}, refrescarArticulos)
+    .on('postgres_changes', {event: '*', schema: 'public', table: 'alias_dia'}, () => cargarAlias())
     .on('postgres_changes', {event: '*', schema: 'public', table: 'ventas'}, p => {
       refrescarHoy();
       if ($('#ventas').classList.contains('on')) ventaCambio(p.new);
