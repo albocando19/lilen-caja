@@ -149,3 +149,6 @@ alter table public.ventas add column if not exists factura_manual boolean not nu
 -- alias_dia (dia, alias): el alias elegido para cada día, compartido entre las cajas (realtime)
 -- registrar_venta(..., p_alias): guarda el alias; si no viene, usa el del día
 -- resumen_alias(p_desde, p_hasta): transferencias por alias (solo dueño + PIN)
+
+-- ===== Tienda Online Ventas (solo dueño + PIN) =====
+-- tienda_ventas(p_desde, p_hasta): pedidos de la tienda en estado pagado / enviado / entregado, con sus artículos

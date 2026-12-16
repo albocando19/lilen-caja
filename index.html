@@ -203,6 +203,8 @@ td.num,th.num{text-align:right}
 .desc button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
 .desc.rec button.on{background:var(--oro);border-color:var(--oro);color:#1d1608}
 .subt.recargo{color:var(--oro)}
+.est{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid currentColor}
+.est.pagado{color:var(--oro)}.est.enviado{color:#6aa9ff}.est.entregado{color:#5cc98a}
 .aliasBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
 .aliasBar.falta{border-color:#e0556f;box-shadow:0 0 0 2px rgba(224,85,111,.25)}
 .aliasTit{font-weight:700;letter-spacing:.12em;font-size:13px}
@@ -356,6 +358,7 @@ const CONFIG = {
     <button data-t="caja" class="on">Caja</button>
     <button data-t="ventas" class="soloAdmin" hidden>Ventas</button>
     <button data-t="resumen" class="soloDueno" hidden>Resumen</button>
+    <button data-t="tienda" class="soloDueno" hidden>Tienda Online Ventas</button>
     <button data-t="articulos">Artículos</button>
     <button data-t="etiquetas">Etiquetas</button>
   </nav>
@@ -527,6 +530,30 @@ const CONFIG = {
         <table>
           <thead><tr><th>Alias</th><th class="num">Ventas</th><th class="num">Transferencias del mes</th></tr></thead>
           <tbody id="rAlias"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TIENDA ONLINE VENTAS (solo el dueño, con PIN) -->
+  <section id="tienda" class="tab">
+    <div id="tiendaContenido">
+      <div class="card row">
+        <label>Mes <input type="month" id="tMes"></label>
+        <button class="btn" id="tHoy" type="button">Este mes</button>
+        <label>Estado <select id="tEstado"><option value="">Pagado, enviado y entregado</option><option value="pagado">Pagado</option><option value="enviado">Enviado</option><option value="entregado">Entregado</option></select></label>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="l">Cobrado en el mes</div><div class="v" id="tTot">$ 0</div><div class="l" id="tTotN"></div></div>
+        <div class="stat"><div class="l">Pedidos</div><div class="v" id="tCant">0</div><div class="l" id="tCantN"></div></div>
+        <div class="stat"><div class="l">Ticket promedio</div><div class="v" id="tProm">$ 0</div></div>
+        <div class="stat"><div class="l">Hoy</div><div class="v" id="tHoyTot">$ 0</div><div class="l" id="tHoyN"></div></div>
+      </div>
+      <div class="card">
+        <h2>Pedidos cobrados</h2>
+        <table>
+          <thead><tr><th>N°</th><th>Fecha</th><th>Clienta</th><th>Artículos</th><th>Entrega</th><th>Estado</th><th class="num">Total</th></tr></thead>
+          <tbody id="tTabla"></tbody>
         </table>
       </div>
     </div>
@@ -728,14 +755,14 @@ async function mostrarProtegida(tab){
   const seccion = $('#' + tab), cont = $('#' + tab + 'Contenido');
   seccion.prepend($('#candado'));             // el mismo candado sirve para Ventas y Resumen
   const ok = await chequearPin();
-  ['#ventasContenido', '#resumenContenido'].forEach(id => { if ($(id)) $(id).hidden = !ok; });
+  ['#ventasContenido', '#resumenContenido', '#tiendaContenido'].forEach(id => { if ($(id)) $(id).hidden = !ok; });
   $('#candado').hidden = ok;
   $('.hoyCard') && $('.hoyCard').classList.toggle('bloq', !ok);
-  if (ok){ tab === 'resumen' ? cargarResumenDueno() : cargarVentas(); return; }
+  if (ok){ tab === 'resumen' ? cargarResumenDueno() : tab === 'tienda' ? cargarTiendaVentas() : cargarVentas(); return; }
   let hay = true; try{ const {data} = await sb.rpc('pin_configurado'); hay = data === true; }catch{}
   pinNuevo = !hay;
-  $('#candTit').textContent = hay ? (tab === 'resumen' ? 'Resumen bloqueado' : 'Ventas bloqueadas') : 'Creá el PIN de Ventas';
-  $('#candTxt').textContent = hay ? (tab === 'resumen' ? 'Ingresá el mismo PIN de Ventas.' : 'Ingresá el PIN para ver las ventas.') : 'Elegí un PIN de 4 a 8 números. Lo van a usar vos y Ori para entrar a esta pestaña.';
+  $('#candTit').textContent = hay ? (tab === 'resumen' ? 'Resumen bloqueado' : tab === 'tienda' ? 'Tienda Online bloqueada' : 'Ventas bloqueadas') : 'Creá el PIN de Ventas';
+  $('#candTxt').textContent = hay ? (tab !== 'ventas' ? 'Ingresá el mismo PIN de Ventas.' : 'Ingresá el PIN para ver las ventas.') : 'Elegí un PIN de 4 a 8 números. Lo van a usar vos y Ori para entrar a esta pestaña.';
   $('#pin2').hidden = hay; $('#candBtn').textContent = hay ? 'Desbloquear' : 'Crear PIN';
   $('#pin1').value = ''; $('#pin2').value = ''; $('#candMsg').textContent = '';
   setTimeout(() => $('#pin1').focus(), 50);
@@ -766,7 +793,7 @@ $('#cambiarPinBtn').onclick = async () => {
   alert(error ? 'No se pudo cambiar: ' + error.message : 'PIN cambiado.');
 };
 // Si el desbloqueo vence mientras la pestaña está abierta, se vuelve a bloquear
-setInterval(async () => { if (usaSupabase && ventasOK && !(await chequearPin())){ ['ventas', 'resumen'].forEach(t => { if ($('#' + t).classList.contains('on')) mostrarProtegida(t); }); actualizarHoy(); } }, 60000);
+setInterval(async () => { if (usaSupabase && ventasOK && !(await chequearPin())){ ['ventas', 'resumen', 'tienda'].forEach(t => { if ($('#' + t).classList.contains('on')) mostrarProtegida(t); }); actualizarHoy(); } }, 60000);
 
 /* ============ ALIAS DEL DÍA ============ */
 // Se elige al empezar el día y vale para todas las cajas. Cada transferencia guarda a qué alias entró.
@@ -803,6 +830,43 @@ $('#aliasOps').addEventListener('click', async e => {
 renderAlias(); if (!usaSupabase) cargarAlias();
 $('#fAlias').insertAdjacentHTML('beforeend', CONFIG.ALIASES.map(a => `<option>${esc(a)}</option>`).join(''));
 setInterval(() => { if (aliasHoy && JSON.parse(localStorage.getItem('lilen_alias') || '{}').dia !== diaHoy()) cargarAlias(); }, 60000);
+
+/* ============ TIENDA ONLINE VENTAS (dueño) ============ */
+// Solo pedidos ya cobrados: pagado, enviado o entregado
+(function(){ const h = new Date(); $('#tMes').value = `${h.getFullYear()}-${pad(h.getMonth()+1,2)}`; })();
+let tiendaPedidos = [];
+$('#tMes').addEventListener('change', () => cargarTiendaVentas());
+$('#tEstado').addEventListener('change', () => renderTiendaVentas());
+$('#tHoy').onclick = () => { const h = new Date(); $('#tMes').value = `${h.getFullYear()}-${pad(h.getMonth()+1,2)}`; cargarTiendaVentas(); };
+async function cargarTiendaVentas(){
+  if (!usaSupabase || !esDueno) return;
+  const [y, m] = $('#tMes').value.split('-').map(Number), ini = new Date(y, m - 1, 1), fin = new Date(y, m, 1);
+  $('#tTabla').innerHTML = '<tr><td colspan="7" class="muted">Cargando…</td></tr>';
+  try{
+    const {data, error} = await sb.rpc('tienda_ventas', {p_desde: ini.toISOString(), p_hasta: fin.toISOString()});
+    if (error) throw error; tiendaPedidos = data || [];
+  }catch(err){ tiendaPedidos = []; $('#tTabla').innerHTML = `<tr><td colspan="7" class="muted">${esc(err.message || String(err))}</td></tr>`; return; }
+  renderTiendaVentas();
+}
+function renderTiendaVentas(){
+  const fe = $('#tEstado').value, lista = tiendaPedidos.filter(p => !fe || p.estado === fe);
+  const tot = lista.reduce((s,p) => s + Number(p.total || 0), 0), env = lista.reduce((s,p) => s + Number(p.envio || 0), 0);
+  const cuenta = e => tiendaPedidos.filter(p => p.estado === e).length;
+  const hoy = new Date().toDateString(), deHoy = lista.filter(p => new Date(p.creado).toDateString() === hoy);
+  $('#tTot').textContent = fmt(tot); $('#tTotN').textContent = env ? `incluye ${fmt(env)} de envíos` : '';
+  $('#tCant').textContent = lista.length; $('#tCantN').textContent = `${cuenta('pagado')} pagados · ${cuenta('enviado')} enviados · ${cuenta('entregado')} entregados`;
+  $('#tProm').textContent = fmt(lista.length ? Math.round(tot / lista.length) : 0);
+  $('#tHoyTot').textContent = fmt(deHoy.reduce((s,p) => s + Number(p.total || 0), 0)); $('#tHoyN').textContent = `${deHoy.length} pedido${deHoy.length === 1 ? '' : 's'}`;
+  $('#tTabla').innerHTML = lista.map(p => {
+    const f = new Date(p.creado), fecha = f.toLocaleDateString('es-AR', {day:'numeric', month:'short'}) + ' ' + hora(p.creado);
+    const arts = (p.items || []).map(i => `${esc(i.nombre)}${[i.talle, i.color].filter(Boolean).length ? ` <span class="muted">(${esc([i.talle, i.color].filter(Boolean).join(' · '))})</span>` : ''}${i.cant > 1 ? ' x' + i.cant : ''}`).join(', ');
+    const lugar = [p.localidad, p.provincia].filter(Boolean).join(', ');
+    return `<tr><td>#${p.id}</td><td>${fecha}</td><td>${esc(p.nombre || '')}</td><td>${arts}</td>
+      <td>${esc(p.entrega || '')}${lugar ? `<br><span class="muted" style="font-size:12px">${esc(lugar)}</span>` : ''}</td>
+      <td><span class="est ${esc(p.estado)}">${esc(p.estado.charAt(0).toUpperCase() + p.estado.slice(1))}</span></td>
+      <td class="num"><b>${fmt(p.total)}</b>${Number(p.envio) ? `<br><span class="muted" style="font-size:12px">envío ${fmt(p.envio)}</span>` : ''}</td></tr>`;
+  }).join('') || '<tr><td colspan="7" class="muted">No hay pedidos cobrados en ese mes.</td></tr>';
+}
 
 /* ============ RESUMEN (dueño) ============ */
 (function(){ const h = new Date(); $('#rMes').value = `${h.getFullYear()}-${pad(h.getMonth()+1,2)}`; })();
@@ -842,6 +906,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === b.dataset.t));
   if (b.dataset.t === 'ventas') mostrarProtegida('ventas');
   if (b.dataset.t === 'resumen') mostrarProtegida('resumen');
+  if (b.dataset.t === 'tienda') mostrarProtegida('tienda');
   if (b.dataset.t === 'etiquetas') renderEtq();
   if (b.dataset.t === 'caja') $('#scan').focus();
 });
