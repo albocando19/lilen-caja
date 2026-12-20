@@ -204,6 +204,12 @@ td.num,th.num{text-align:right}
 .desc button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
 .desc.rec button.on{background:var(--oro);border-color:var(--oro);color:#1d1608}
 .subt.recargo{color:var(--oro)}
+.ultimosCard{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.ultTit{font-size:13px}
+#ultimosLista{display:flex;gap:6px;flex-wrap:wrap}
+#ultimosLista .btn{padding:5px 12px;font-size:14px;white-space:nowrap}
+.compacto .ultimosCard{margin-top:4px;padding-top:4px;gap:6px}
+.compacto #ultimosLista .btn{padding:2px 9px;font-size:13px}
 .est{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid currentColor}
 .est.pagado{color:var(--oro)}.est.enviado{color:#6aa9ff}.est.entregado{color:#5cc98a}
 .aliasBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
@@ -388,6 +394,10 @@ const CONFIG = {
           <button type="button" class="btn" id="tecladoBtn" hidden aria-label="Abrir el teclado para escribir un código">⌨ Teclado</button>
           </div>
           <div id="scanMsg"></div>
+          <div class="ultimosCard" id="ultimosCard" hidden>
+            <span class="muted ultTit">Últimos recibos:</span>
+            <div id="ultimosLista"></div>
+          </div>
         </div>
         <div class="card ventaCard">
           <h2 class="cTit">Venta actual</h2>
@@ -1159,6 +1169,7 @@ async function cobrar(){
       }
     }
     if ($('#imprimirChk').checked) imprimirTicket({...venta, paga_con: paga || null});
+    guardarUltimo({...venta, paga_con: paga || null});
     $('#facturaChk').checked = false;
     $('#scanMsg').innerHTML = venta.provisorio
       ? `<span class="err">Sin conexión: venta ${venta.provisorio} guardada en esta PC · ${fmt(venta.total)}. Se sube sola cuando vuelva internet.</span>`
@@ -1171,6 +1182,34 @@ async function cobrar(){
   }finally{ cobrando = false; renderCart(); $('#scan').focus(); }
 }
 $('#cobrar').onclick = cobrar;
+
+/* ============ ÚLTIMOS RECIBOS (para reimprimir sin entrar a Ventas) ============ */
+// Se guardan en esta PC las 3 últimas ventas del día, así las cajeras pueden reimprimir si falló la impresora.
+const ULTIMOS_KEY = 'lilen_ultimos';
+function leerUltimos(){
+  try{ const hoy = new Date().toDateString();
+    return (JSON.parse(localStorage.getItem(ULTIMOS_KEY) || '[]')).filter(v => new Date(v.fecha || v.creado || Date.now()).toDateString() === hoy);
+  }catch{ return []; }
+}
+function guardarUltimo(v){
+  const l = [v, ...leerUltimos().filter(x => x.cliente_id !== v.cliente_id)].slice(0, 3);
+  try{ localStorage.setItem(ULTIMOS_KEY, JSON.stringify(l)); }catch{}
+  renderUltimos();
+}
+function renderUltimos(){
+  const l = leerUltimos();
+  $('#ultimosCard').hidden = !l.length;
+  $('#ultimosLista').innerHTML = l.map((v, i) => {
+    const arts = (v.items || []).map(x => `${x.nombre}${x.cant > 1 ? ' x' + x.cant : ''}`).join(', ');
+    return `<button class="btn" type="button" data-ult="${i}" title="Reimprimir: ${esc(arts)}">🖨 ${fmt(v.total)} · ${hora(v.fecha || new Date().toISOString())}</button>`;
+  }).join('');
+}
+$('#ultimosLista').addEventListener('click', e => {
+  const b = e.target.closest('[data-ult]'); if (!b) return;
+  const v = leerUltimos()[Number(b.dataset.ult)]; if (v) imprimirTicket(v);
+  $('#scan').focus();
+});
+renderUltimos();
 document.addEventListener('keydown', e => { if (e.key === 'F2' && $('#caja').classList.contains('on')){ e.preventDefault(); cobrar(); } });
 
 // Tema oscuro/claro: se recuerda en cada PC (por defecto oscuro, se ve mejor el mouse)
