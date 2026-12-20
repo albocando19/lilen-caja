@@ -177,6 +177,7 @@ dialog.fdlg::backdrop{background:rgba(22,17,26,.45)}
 .fdlg .msg{min-height:18px;font-size:13px;margin:8px 0 0}
 button:disabled{opacity:.5;cursor:default}
 table{width:100%;border-collapse:collapse}
+.tabla-dia th,.tabla-dia td{white-space:nowrap}
 th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);font-size:15px}
 th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
 td.num,th.num{text-align:right}
@@ -514,15 +515,17 @@ const CONFIG = {
       <div class="stats">
         <div class="stat"><div class="l">Efectivo del mes</div><div class="v" id="rEf">$ 0</div></div>
         <div class="stat"><div class="l">Transferencias del mes</div><div class="v" id="rTr">$ 0</div></div>
+        <div class="stat"><div class="l">Tarjeta / QR del mes</div><div class="v" id="rOt">$ 0</div><div class="l" id="rOtN"></div></div>
         <div class="stat"><div class="l">Total del mes</div><div class="v" id="rTot">$ 0</div><div class="l" id="rTotN"></div></div>
         <div class="stat"><div class="l">Transferencias facturadas</div><div class="v" id="rPct">0%</div><div class="l" id="rPctN"></div></div>
       </div>
       <div class="card">
         <h2>Por día</h2>
-        <table>
-          <thead><tr><th>Día</th><th class="num">Efectivo</th><th class="num">Transferencia</th><th class="num">Total</th><th class="num">Transf. facturada</th><th class="num">%</th></tr></thead>
+        <table class="tabla-dia">
+          <thead><tr><th>Día</th><th class="num">Efectivo</th><th class="num">Transferencia</th><th class="num">Tarjeta / QR</th><th class="num">Total</th><th class="num">Transf. facturada</th><th class="num">%</th></tr></thead>
           <tbody id="rTabla"></tbody>
         </table>
+        <p class="muted" style="font-size:13px">Efectivo + Transferencia + Tarjeta / QR = Total. Los pagos mixtos se reparten entre efectivo y transferencia. Deslizá la tabla para ver todas las columnas.</p>
         <p class="muted" style="font-size:13px">"Transf. facturada" son las transferencias que facturaste con el botón Facturar de la caja.</p>
       </div>
       <div class="card">
@@ -886,19 +889,20 @@ async function cargarResumenDueno(){
   try{
     const {data, error} = await sb.rpc('resumen_por_dia', {p_desde: ini.toISOString(), p_hasta: fin.toISOString()});
     if (error) throw error; dias = data || [];
-  }catch(err){ $('#rTabla').innerHTML = `<tr><td colspan="6" class="muted">${esc(err.message || String(err))}</td></tr>`; return; }
+  }catch(err){ $('#rTabla').innerHTML = `<tr><td colspan="7" class="muted">${esc(err.message || String(err))}</td></tr>`; return; }
   cargarResumenAlias(ini, fin);
   const n = k => dias.reduce((s,d) => s + Number(d[k] || 0), 0);
   const ef = n('efectivo'), tr = n('transferencia'), tot = n('total'), trf = n('transf_facturada'), vts = n('ventas');
   const pct = tr ? Math.round(trf / tr * 100) : 0;
   $('#rEf').textContent = fmt(ef); $('#rTr').textContent = fmt(tr); $('#rTot').textContent = fmt(tot);
-  $('#rTotN').textContent = `${vts} ventas` + (n('otros') ? ` · ${fmt(n('otros'))} otros medios` : '');
+  $('#rTotN').textContent = `${vts} ventas`;
+  $('#rOt').textContent = fmt(n('otros')); $('#rOtN').textContent = 'Débito, crédito y QR';
   $('#rPct').textContent = pct + '%'; $('#rPctN').textContent = `${fmt(trf)} de ${fmt(tr)}`;
   const fila = d => { const t = Number(d.transferencia), f = Number(d.transf_facturada), p = t ? Math.round(f / t * 100) : 0;
     const fecha = new Date(d.dia + 'T12:00:00').toLocaleDateString('es-AR', {weekday:'short', day:'numeric', month:'short'});
-    return `<tr><td>${fecha}</td><td class="num">${fmt(d.efectivo)}</td><td class="num">${fmt(t)}</td><td class="num"><b>${fmt(d.total)}</b></td>
+    return `<tr><td>${fecha}</td><td class="num">${fmt(d.efectivo)}</td><td class="num">${fmt(t)}</td><td class="num">${Number(d.otros) ? fmt(d.otros) : '—'}</td><td class="num"><b>${fmt(d.total)}</b></td>
       <td class="num">${fmt(f)}</td><td class="num">${t ? p + '%' : '—'}${t ? `<span class="pctbar"><i style="width:${Math.min(100,p)}%"></i></span>` : ''}</td></tr>`; };
-  $('#rTabla').innerHTML = dias.slice().reverse().map(fila).join('') || '<tr><td colspan="6" class="muted">Sin ventas en ese mes.</td></tr>';
+  $('#rTabla').innerHTML = dias.slice().reverse().map(fila).join('') || '<tr><td colspan="7" class="muted">Sin ventas en ese mes.</td></tr>';
 }
 
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
