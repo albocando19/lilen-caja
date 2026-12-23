@@ -1000,7 +1000,24 @@ function renderVuelto(){
 $('#pagaCon').addEventListener('input', renderVuelto);
 $('#pagaCon').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); cobrar(); } });
 
+const CARRITO_KEY = 'lilen_carrito';
+function guardarCarrito(){
+  try{
+    if (cart.length) localStorage.setItem(CARRITO_KEY, JSON.stringify({cart, medio: $('#medio').value, descPct, recPct, mixEf: $('#mixEf').value, t: Date.now()}));
+    else localStorage.removeItem(CARRITO_KEY);
+  }catch{}
+}
+function recuperarCarrito(){
+  try{
+    const g = JSON.parse(localStorage.getItem(CARRITO_KEY) || 'null');
+    if (!g || !g.cart || !g.cart.length || Date.now() - g.t > 12 * 3600e3) return false;   // más de 12 h: se descarta
+    cart = g.cart; if (g.medio) $('#medio').value = g.medio;
+    descPct = g.descPct || 0; recPct = g.recPct ?? recargoPorMedio(); if (g.mixEf) $('#mixEf').value = g.mixEf;
+    renderDesc(); return true;
+  }catch{ return false; }
+}
 function renderCart(){
+  guardarCarrito();
   $('#cart').innerHTML = cart.map((l,i) => `<tr>
     <td>${esc(l.nombre)} <span class="muted" style="font-size:12px">${esc(l.codigo)}</span></td>
     <td class="num">${fmt(l.precio)}</td>
@@ -1150,6 +1167,7 @@ async function cobrar(){
     let venta;
     const sinRed = usaSupabase && (!navigator.onLine || Cola.leer().length);  // si hay pendientes, va a la cola para respetar el orden
     if (sinRed) venta = Cola.agregar(nueva);
+    else if (!(await sb.auth.getSession()).data.session){ cobrando = false; return pedirLoginDeNuevo(); }
     else {
       try{ venta = await DB.addSale(nueva); }
       catch(err){ if (usaSupabase && esErrorDeRed(err)) venta = Cola.agregar(nueva); else throw err; }
@@ -1178,8 +1196,9 @@ async function cobrar(){
     cart = []; $('#pagaCon').value = ''; $('#mixEf').value = ''; descPct = 0; recPct = recargoPorMedio(); renderDesc(); renderCart(); actualizarHoy(); mostrarAviso();
     if (venta.provisorio) sincronizar();
   }catch(err){
-    alert('No se pudo guardar la venta: ' + (err.message || err)); 
-  }finally{ cobrando = false; renderCart(); $('#scan').focus(); }
+    if (usaSupabase && esErrorDeSesion(err)) pedirLoginDeNuevo();
+    else alert('No se pudo guardar la venta: ' + (err.message || err));
+  }finally{ cobrando = false; renderCart(); if ($('#login').style.display !== 'flex') $('#scan').focus(); }
 }
 $('#cobrar').onclick = cobrar;
 
@@ -1688,8 +1707,22 @@ async function arrancar(){
   await cargarRol();
   if (esAdmin) await chequearPin();
   setTimeout(limpiarScan, 300); setTimeout(() => { if (/@/.test($('#scan').value)) $('#scan').value = ''; }, 1500);
+  const recuperada = !cart.length && recuperarCarrito();
   await cargarItems(); limpiarForm(); renderCart(); actualizarHoy(); $('#scan').focus();
+  if (recuperada) $('#scanMsg').innerHTML = `<span class="okc">Se recuperó la venta que estaba cargada (${cart.reduce((n, l) => n + l.cant, 0)} prendas · ${fmt(totalCart())}). Podés cobrarla.</span>`;
+  if (arrancar.hecho) return;   // si se volvió a loguear sin recargar, lo demás ya está andando
+  arrancar.hecho = true;
   escucharCambios(); iniciarSincronizacion(); cargarAlias();
+}
+function esErrorDeSesion(err){
+  const m = String((err && (err.message || err.details || err.code)) || err || '');
+  return err?.status === 401 || /JWT|refresh.?token|not authenticated|No autorizado|session|sesi[oó]n|PGRST301|auth/i.test(m);
+}
+// Se cerró la sesión (p. ej. alguien salió de la misma cuenta en otro dispositivo): pedir login sin perder la venta cargada
+function pedirLoginDeNuevo(){
+  guardarCarrito();
+  $('#lMsg').textContent = 'Se cerró la sesión. Ingresá de nuevo: la venta que estabas cargando no se pierde.';
+  $('#login').style.display = 'flex'; $('#lPass').value = ''; $('#lEmail').focus();
 }
 
 /* ============ SIN INTERNET ============
@@ -1818,15 +1851,18 @@ async function init(){
   if (!navigator.onLine && habiaSesion){ $('#logout').style.display = ''; return arrancar(); }
   $('#login').style.display = 'flex'; $('#lEmail').focus();
 }
+if (usaSupabase) sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && arrancar.hecho && $('#login').style.display !== 'flex') pedirLoginDeNuevo(); });
 $('#lForm').onsubmit = async e => {
   e.preventDefault();
   const {error} = await sb.auth.signInWithPassword({email: $('#lEmail').value.trim(), password: $('#lPass').value});
   if (error){ $('#lMsg').textContent = 'Email o contraseña incorrectos.'; return; }
-  $('#login').style.display = 'none'; $('#logout').style.display = ''; arrancar();
+  $('#login').style.display = 'none'; $('#logout').style.display = ''; $('#lMsg').textContent = ''; arrancar();
+  if (Cola.leer().length) sincronizar();
 };
 $('#logout').onclick = async () => {
   if (Cola.leer().length){ alert('Hay ventas hechas sin conexión que todavía no se subieron. Esperá a que vuelva internet antes de salir.'); return; }
-  await sb.auth.signOut(); location.reload();
+  // scope local: cierra la sesión solo en esta PC (por defecto Supabase la cierra en TODOS los dispositivos)
+  await sb.auth.signOut({scope: 'local'}); location.reload();
 };
 
 // Guarda la página en la PC para poder abrirla sin internet
